@@ -1,5 +1,5 @@
+from collections import deque
 import time
-import cv2
 import mediapipe as mp
 from pose_utils import PoseHelper
 
@@ -14,10 +14,12 @@ class SquatCounter:
         down_angle_threshold=95.0,
         up_angle_threshold=160.0,
         smoothing_alpha=0.35,
+        history_len=90,
     ):
         self.down_threshold = float(down_angle_threshold)
         self.up_threshold = float(up_angle_threshold)
         self.smoothing_alpha = float(smoothing_alpha)
+        self.history_len = int(history_len)
         self.reset()
 
     def reset(self):
@@ -31,6 +33,9 @@ class SquatCounter:
         self.last_rep_sec = None
         self.rep_depths = []
         self.rep_history = []
+        self.angle_history = deque(maxlen=self.history_len)
+        self.last_joint_triad = None
+        self.is_deep = False
         self.feedback = "Stand straight"
 
     def _smooth_angle(self, new_angle):
@@ -58,22 +63,25 @@ class SquatCounter:
         """Update rep count, depth metrics, timer, and form feedback."""
         if not results or not results.pose_landmarks:
             self.feedback = "Person lost"
+            self.last_joint_triad = None
             return
 
         h, w, _ = frame_bgr.shape
         hip, knee, ankle = self._select_leg_landmarks(results.pose_landmarks, w, h)
+        self.last_joint_triad = (hip, knee, ankle)
 
         raw_angle = PoseHelper.calculate_angle(hip, knee, ankle)
         self.raw_angle = raw_angle
         angle = self._smooth_angle(raw_angle)
         self.current_angle = angle
+        self.angle_history.append(angle)
+        self.is_deep = angle <= self.down_threshold
 
         if self.deepest_angle is None or angle < self.deepest_angle:
             self.deepest_angle = angle
 
         now = time.perf_counter()
 
-        # Begin tracking a candidate rep when descending below near-standing angle
         if self.stage == "up" and angle < self.up_threshold - 10.0:
             if self.rep_start_time is None:
                 self.rep_start_time = now
@@ -81,11 +89,9 @@ class SquatCounter:
             elif self.rep_min_angle is None or angle < self.rep_min_angle:
                 self.rep_min_angle = angle
         elif self.stage == "up" and angle >= self.up_threshold and self.rep_start_time is not None:
-            # Returned to standing without reaching squat depth: clear incomplete attempt
             self.rep_start_time = None
             self.rep_min_angle = None
 
-        # State transitions
         if angle <= self.down_threshold:
             if self.rep_start_time is None:
                 self.rep_start_time = now
@@ -116,13 +122,3 @@ class SquatCounter:
             if self.rep_min_angle is None or angle < self.rep_min_angle:
                 self.rep_min_angle = angle
             self.feedback = "Keep pushing up"
-
-        cv2.putText(
-            frame_bgr,
-            f"{int(angle)} deg",
-            (knee[0] + 10, knee[1] - 10),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.65,
-            (255, 255, 0),
-            2,
-        )
