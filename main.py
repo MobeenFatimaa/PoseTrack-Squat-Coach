@@ -2,6 +2,7 @@ import argparse
 import ctypes
 import os
 import sys
+import time
 import cv2
 from dashboard import AnalyticsDashboard
 from pose_setup import PoseCalibrator
@@ -169,6 +170,9 @@ def main():
     pose_is_set = False
     status_msg = "Initializing..."
 
+    session_start = time.perf_counter()
+    dashboard.start_time = session_start
+
     try:
         while True:
             ret, frame = cap.read()
@@ -178,6 +182,7 @@ def main():
             if is_webcam:
                 frame = cv2.flip(frame, 1)
 
+            elapsed_sec = time.perf_counter() - session_start
             h, w, _ = frame.shape
             results = helper.process_frame(frame)
             helper.draw_skeleton(frame, results)
@@ -190,7 +195,7 @@ def main():
                     accent_color=color,
                 )
             else:
-                counter.update(frame, results)
+                counter.update(frame, results, elapsed_sec=elapsed_sec)
                 if counter.last_joint_triad is not None and counter.current_angle is not None:
                     hip, knee, ankle = counter.last_joint_triad
                     helper.draw_squat_focus(
@@ -206,7 +211,7 @@ def main():
                     accent_color=badge_col,
                 )
 
-            panel = dashboard.render(h, results, counter, pose_is_set, status_msg)
+            panel = dashboard.render(h, results, counter, pose_is_set, status_msg, elapsed_sec=elapsed_sec)
             combined = cv2.hconcat([frame, panel])
             final_frame = fit_max_height(combined, args.max_record_height)
             fin_h, fin_w, _ = final_frame.shape
@@ -231,12 +236,14 @@ def main():
                 break
             elif key == ord("r"):
                 counter.reset()
-                dashboard.reset_timer()
+                session_start = time.perf_counter()
+                dashboard.start_time = session_start
             elif key == ord("c"):
                 pose_is_set = False
                 calibrator.reset()
                 counter.reset()
-                dashboard.reset_timer()
+                session_start = time.perf_counter()
+                dashboard.start_time = session_start
             elif key == ord("f"):
                 is_fullscreen = not is_fullscreen
                 mode = cv2.WINDOW_FULLSCREEN if is_fullscreen else cv2.WINDOW_NORMAL
