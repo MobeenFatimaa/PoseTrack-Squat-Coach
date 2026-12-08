@@ -11,12 +11,11 @@ POSE_CONNECTIONS = [
 
 
 class AnalyticsDashboard:
-    """Renders a scale-aware side-by-side analytics panel for squat tracking."""
+    """Modern dark-UI analytics dashboard with live pose, angle curve & rep depth chart."""
 
     def __init__(self, width=None):
-        # If width is None, it adapts dynamically to frame height for clean proportions
         self.fixed_width = int(width) if width is not None else None
-        self.width = int(width) if width is not None else 480
+        self.width = int(width) if width is not None else 520
         self.start_time = time.perf_counter()
 
     def reset_timer(self):
@@ -26,12 +25,11 @@ class AnalyticsDashboard:
         if self.fixed_width is not None:
             self.width = self.fixed_width
         else:
-            # ~46% of frame height gives crisp proportions on both 720p and 1080p+ videos
-            self.width = max(420, min(680, int(frame_height * 0.46)))
+            self.width = max(460, min(760, int(frame_height * 0.50)))
         return self.width
 
     @staticmethod
-    def _wrap_text(text, max_chars=46):
+    def _wrap_text(text, max_chars=48):
         words = text.split()
         lines = []
         current = ""
@@ -47,205 +45,288 @@ class AnalyticsDashboard:
             lines.append(current)
         return lines[:2]
 
+    def _draw_card(self, canvas, x, y, w, h, fill=(22, 27, 38), border=(46, 56, 76), s=1.0):
+        cv2.rectangle(canvas, (x, y), (x + w, y + h), fill, -1)
+        cv2.rectangle(canvas, (x, y), (x + w, y + h), border, max(1, int(round(s))))
+
     def _draw_mini_pose(self, canvas, results, box_x, box_y, box_w, box_h, s):
-        """Draw a normalized live pose stick-figure inside the dashboard box."""
-        cv2.rectangle(canvas, (box_x, box_y), (box_x + box_w, box_y + box_h), (24, 28, 36), -1)
-        cv2.rectangle(canvas, (box_x, box_y), (box_x + box_w, box_y + box_h), (60, 70, 88), max(1, int(round(s))))
+        self._draw_card(canvas, box_x, box_y, box_w, box_h, fill=(20, 25, 35), border=(48, 60, 82), s=s)
         cv2.putText(
             canvas,
-            "LIVE POSE TRACKER",
-            (box_x + int(14 * s), box_y + int(26 * s)),
+            "LIVE SKELETON",
+            (box_x + int(12 * s), box_y + int(22 * s)),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.55 * s,
-            (150, 170, 200),
+            0.48 * s,
+            (130, 155, 190),
             max(1, int(round(1.1 * s))),
+            cv2.LINE_AA,
         )
 
         if not results or not results.pose_landmarks:
             cv2.putText(
                 canvas,
-                "No Pose Detected",
-                (box_x + max(16, int(box_w * 0.25)), box_y + box_h // 2 + int(6 * s)),
+                "Waiting for pose...",
+                (box_x + max(14, box_w // 2 - int(75 * s)), box_y + box_h // 2 + int(6 * s)),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.65 * s,
-                (90, 100, 120),
-                max(1, int(round(1.2 * s))),
+                0.55 * s,
+                (100, 115, 140),
+                max(1, int(round(1.1 * s))),
+                cv2.LINE_AA,
             )
             return
 
-        pad_x = int(36 * s)
-        pad_y = int(36 * s)
-        draw_w = max(24, box_w - 2 * pad_x)
-        draw_h = max(24, box_h - 2 * pad_y)
+        pad_x = int(24 * s)
+        pad_top = int(30 * s)
+        pad_bot = int(14 * s)
+        draw_w = max(20, box_w - 2 * pad_x)
+        draw_h = max(20, box_h - pad_top - pad_bot)
 
         lms = results.pose_landmarks.landmark
         pts = {}
         for idx, lm in enumerate(lms):
-            if lm.visibility > 0.35:
+            if lm.visibility > 0.4:
                 px = int(box_x + pad_x + lm.x * draw_w)
-                py = int(box_y + pad_y + lm.y * draw_h)
+                py = int(box_y + pad_top + lm.y * draw_h)
                 pts[idx] = (px, py)
 
-        line_thick = max(2, int(round(2.2 * s)))
-        dot_rad = max(3, int(round(3.5 * s)))
-
+        line_t = max(2, int(round(2.2 * s)))
+        dot_r = max(2, int(round(3.2 * s)))
         for a_idx, b_idx in POSE_CONNECTIONS:
             if a_idx in pts and b_idx in pts:
-                cv2.line(canvas, pts[a_idx], pts[b_idx], (0, 215, 255), line_thick)
+                col = (80, 255, 150) if a_idx >= 23 and b_idx >= 23 else (0, 215, 255)
+                cv2.line(canvas, pts[a_idx], pts[b_idx], col, line_t, cv2.LINE_AA)
 
         for _, pt in pts.items():
-            cv2.circle(canvas, pt, dot_rad, (0, 255, 140), -1)
+            cv2.circle(canvas, pt, dot_r, (255, 255, 255), -1, cv2.LINE_AA)
+
+    def _draw_angle_curve(self, canvas, history, down_thresh, up_thresh, box_x, box_y, box_w, box_h, s):
+        self._draw_card(canvas, box_x, box_y, box_w, box_h, fill=(20, 25, 35), border=(48, 60, 82), s=s)
+        cv2.putText(
+            canvas,
+            "KNEE ANGLE CURVE (60°-180°)",
+            (box_x + int(12 * s), box_y + int(22 * s)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.46 * s,
+            (130, 155, 190),
+            max(1, int(round(1.1 * s))),
+            cv2.LINE_AA,
+        )
+
+        gx = box_x + int(12 * s)
+        gy = box_y + int(30 * s)
+        gw = max(20, box_w - int(24 * s))
+        gh = max(20, box_h - int(40 * s))
+
+        min_deg, max_deg = 60.0, 180.0
+
+        def deg_to_y(deg):
+            norm = float(np.clip((deg - min_deg) / (max_deg - min_deg), 0.0, 1.0))
+            return int(gy + gh - norm * gh)
+
+        # Target depth threshold reference line
+        ty = deg_to_y(down_thresh)
+        cv2.line(canvas, (gx, ty), (gx + gw, ty), (60, 220, 130), max(1, int(round(s))), cv2.LINE_AA)
+
+        if len(history) >= 2:
+            vals = list(history)
+            n = len(vals)
+            step_x = gw / float(max(1, n - 1))
+            curve_pts = []
+            for i, deg in enumerate(vals):
+                px = int(round(gx + i * step_x))
+                py = deg_to_y(deg)
+                curve_pts.append((px, py))
+
+            for i in range(1, len(curve_pts)):
+                cv2.line(
+                    canvas,
+                    curve_pts[i - 1],
+                    curve_pts[i],
+                    (0, 225, 255),
+                    max(2, int(round(2.2 * s))),
+                    cv2.LINE_AA,
+                )
+
+    def _draw_rep_bars(self, canvas, rep_depths, down_thresh, box_x, box_y, box_w, box_h, s):
+        self._draw_card(canvas, box_x, box_y, box_w, box_h, fill=(20, 25, 35), border=(48, 60, 82), s=s)
+        cv2.putText(
+            canvas,
+            "REP MIN KNEE ANGLE (LOWER = DEEPER)",
+            (box_x + int(12 * s), box_y + int(22 * s)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.46 * s,
+            (130, 155, 190),
+            max(1, int(round(1.1 * s))),
+            cv2.LINE_AA,
+        )
+
+        if not rep_depths:
+            cv2.putText(
+                canvas,
+                "Complete a rep to see depth bars",
+                (box_x + int(12 * s), box_y + box_h // 2 + int(10 * s)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.50 * s,
+                (100, 115, 140),
+                max(1, int(round(1.1 * s))),
+                cv2.LINE_AA,
+            )
+            return
+
+        recent = rep_depths[-10:]
+        bx = box_x + int(12 * s)
+        by = box_y + int(32 * s)
+        bw = max(20, box_w - int(24 * s))
+        bh = max(18, box_h - int(42 * s))
+
+        slot_w = bw / float(len(recent))
+        bar_w = max(6, int(slot_w * 0.62))
+
+        for i, deg in enumerate(recent):
+            # 170 deg -> small bar, <= 80 deg -> full bar
+            depth_ratio = float(np.clip((170.0 - deg) / 90.0, 0.12, 1.0))
+            col_h = int(bh * depth_ratio)
+            x0 = int(round(bx + i * slot_w + (slot_w - bar_w) * 0.5))
+            y0 = by + bh - col_h
+            color = (70, 245, 140) if deg <= down_thresh else (0, 190, 255)
+            cv2.rectangle(canvas, (x0, y0), (x0 + bar_w, by + bh), color, -1)
 
     def render(self, height, results, counter, pose_is_set, setup_msg):
         """Build and return the right-side analytics panel image of shape (height, self.width, 3)."""
         w_panel = self.compute_width(height)
-        # Scale factor normalized around a 720p vertical reference
-        s = max(0.85, min(1.85, height / 720.0))
-        pad = int(20 * s)
+        s = max(0.8, min(2.0, height / 720.0))
+        pad = int(16 * s)
+        inner_w = w_panel - 2 * pad
 
         panel = np.zeros((height, w_panel, 3), dtype=np.uint8)
-        panel[:] = (16, 19, 25)
+        panel[:] = (13, 16, 23)
 
         # Header
-        header_h = int(62 * s)
-        cv2.rectangle(panel, (0, 0), (w_panel, header_h), (26, 32, 44), -1)
+        header_h = int(56 * s)
+        cv2.rectangle(panel, (0, 0), (w_panel, header_h), (22, 28, 40), -1)
+        cv2.line(panel, (0, header_h), (w_panel, header_h), (0, 200, 255), max(2, int(round(2.0 * s))))
         cv2.putText(
             panel,
-            "SQUAT ANALYTICS DASHBOARD",
-            (pad, int(40 * s)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.72 * s,
-            (255, 255, 255),
-            max(1, int(round(2.0 * s))),
-        )
-
-        # Live Pose Mini-Canvas
-        pose_box_y = header_h + int(14 * s)
-        pose_box_h = max(150, min(250, int(height * 0.27)))
-        self._draw_mini_pose(panel, results, pad, pose_box_y, w_panel - 2 * pad, pose_box_h, s)
-
-        y = pose_box_y + pose_box_h + int(28 * s)
-        stage_x = pad + int((w_panel - 2 * pad) * 0.46)
-
-        # Reps & Stage labels
-        stage_color = (0, 220, 120) if counter.stage == "up" else (0, 180, 255)
-        label_scale = 0.58 * s
-        label_thick = max(1, int(round(1.2 * s)))
-        cv2.putText(panel, "REPS", (pad, y), cv2.FONT_HERSHEY_SIMPLEX, label_scale, (145, 160, 185), label_thick)
-        cv2.putText(panel, "STAGE", (stage_x, y), cv2.FONT_HERSHEY_SIMPLEX, label_scale, (145, 160, 185), label_thick)
-
-        # Reps & Stage values
-        y += int(42 * s)
-        cv2.putText(
-            panel,
-            str(counter.reps),
-            (pad, y),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            1.30 * s,
-            (0, 255, 140),
-            max(2, int(round(3.0 * s))),
-        )
-        cv2.putText(
-            panel,
-            counter.stage.upper(),
-            (stage_x, y),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            1.05 * s,
-            stage_color,
-            max(2, int(round(2.2 * s))),
-        )
-
-        # Current Knee Angle & Deepest Angle
-        y += int(44 * s)
-        cur_ang_str = f"{int(counter.current_angle)} deg" if counter.current_angle is not None else "--"
-        best_ang_str = f"{int(counter.deepest_angle)} deg" if counter.deepest_angle is not None else "--"
-        cv2.putText(
-            panel,
-            f"Knee Angle: {cur_ang_str}",
-            (pad, y),
+            "SQUAT BIOMECHANICS STUDIO",
+            (pad, int(37 * s)),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.66 * s,
-            (255, 255, 0),
-            max(1, int(round(1.8 * s))),
+            (255, 255, 255),
+            max(2, int(round(2.0 * s))),
+            cv2.LINE_AA,
         )
 
-        y += int(32 * s)
+        # Top row: Reps Card + Stage Card
+        y = header_h + int(12 * s)
+        kpi_h = int(78 * s)
+        half_w = (inner_w - int(10 * s)) // 2
+
+        self._draw_card(panel, pad, y, half_w, kpi_h, s=s)
         cv2.putText(
-            panel,
-            f"Deepest Angle: {best_ang_str}",
-            (pad, y),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.62 * s,
-            (210, 220, 235),
-            max(1, int(round(1.3 * s))),
+            panel, "TOTAL REPS", (pad + int(12 * s), y + int(22 * s)),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.45 * s, (140, 160, 190), max(1, int(round(1.1 * s))), cv2.LINE_AA
+        )
+        cv2.putText(
+            panel, str(counter.reps), (pad + int(12 * s), y + int(62 * s)),
+            cv2.FONT_HERSHEY_SIMPLEX, 1.25 * s, (70, 255, 150), max(2, int(round(2.8 * s))), cv2.LINE_AA
         )
 
-        # Squat Depth Progress Bar (170 deg = 0%, <= down_threshold = 100%)
-        y += int(20 * s)
-        bar_x = pad
-        bar_w = w_panel - 2 * pad
-        bar_h = max(18, int(22 * s))
+        stage_x = pad + half_w + int(10 * s)
+        stage_col = (70, 255, 150) if counter.stage == "up" else (0, 195, 255)
+        self._draw_card(panel, stage_x, y, half_w, kpi_h, s=s)
+        cv2.putText(
+            panel, "CURRENT STAGE", (stage_x + int(12 * s), y + int(22 * s)),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.45 * s, (140, 160, 190), max(1, int(round(1.1 * s))), cv2.LINE_AA
+        )
+        cv2.putText(
+            panel, counter.stage.upper(), (stage_x + int(12 * s), y + int(60 * s)),
+            cv2.FONT_HERSHEY_SIMPLEX, 1.05 * s, stage_col, max(2, int(round(2.4 * s))), cv2.LINE_AA
+        )
+
+        # Second row: Live Skeleton + Knee Angle Curve
+        y += kpi_h + int(10 * s)
+        split_h = max(135, min(220, int(height * 0.22)))
+        self._draw_mini_pose(panel, results, pad, y, half_w, split_h, s)
+        self._draw_angle_curve(
+            panel, counter.angle_history, counter.down_threshold, counter.up_threshold,
+            stage_x, y, half_w, split_h, s
+        )
+
+        # Third row: Angle Readouts + Depth Gauge
+        y += split_h + int(10 * s)
+        gauge_h = int(78 * s)
+        self._draw_card(panel, pad, y, inner_w, gauge_h, s=s)
+
+        cur_str = f"{int(round(counter.current_angle))}°" if counter.current_angle is not None else "--"
+        best_str = f"{int(round(counter.deepest_angle))}°" if counter.deepest_angle is not None else "--"
+        cv2.putText(
+            panel, f"Knee: {cur_str}", (pad + int(12 * s), y + int(25 * s)),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.56 * s, (0, 235, 255), max(1, int(round(1.6 * s))), cv2.LINE_AA
+        )
+        cv2.putText(
+            panel, f"Deepest: {best_str}", (pad + int(12 * s) + half_w, y + int(25 * s)),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.56 * s, (215, 225, 240), max(1, int(round(1.4 * s))), cv2.LINE_AA
+        )
+
+        bx = pad + int(12 * s)
+        bw = inner_w - int(24 * s)
+        by = y + int(40 * s)
+        bh = max(16, int(20 * s))
+
         if counter.current_angle is not None:
             span = max(1.0, 170.0 - counter.down_threshold)
-            progress = float(np.clip((170.0 - counter.current_angle) / span, 0.0, 1.0))
+            prog = float(np.clip((170.0 - counter.current_angle) / span, 0.0, 1.0))
         else:
-            progress = 0.0
+            prog = 0.0
 
-        cv2.rectangle(panel, (bar_x, y), (bar_x + bar_w, y + bar_h), (42, 48, 62), -1)
-        fill_w = int(bar_w * progress)
-        bar_color = (0, 255, 120) if progress >= 0.85 else (0, 190, 255)
-        cv2.rectangle(panel, (bar_x, y), (bar_x + fill_w, y + bar_h), bar_color, -1)
-        cv2.rectangle(panel, (bar_x, y), (bar_x + bar_w, y + bar_h), (90, 105, 130), max(1, int(round(s))))
+        cv2.rectangle(panel, (bx, by), (bx + bw, by + bh), (36, 44, 58), -1)
+        fill_col = (70, 255, 150) if prog >= 0.85 else (0, 195, 255)
+        cv2.rectangle(panel, (bx, by), (bx + int(bw * prog), by + bh), fill_col, -1)
+        cv2.rectangle(panel, (bx, by), (bx + bw, by + bh), (85, 100, 125), max(1, int(round(s))))
 
-        # Pace, Elapsed Time & Average Rep Depth
+        # Fourth row: Per-rep depth bars
+        y += gauge_h + int(10 * s)
+        bars_h = max(95, min(160, int(height * 0.15)))
+        if y + bars_h + int(75 * s) < height:
+            self._draw_rep_bars(panel, counter.rep_depths, counter.down_threshold, pad, y, inner_w, bars_h, s)
+            y += bars_h + int(10 * s)
+
+        # Stats & Coach footer
         elapsed = int(time.perf_counter() - self.start_time)
         mins, secs = divmod(elapsed, 60)
         last_rep_str = f"{counter.last_rep_sec:.1f}s" if counter.last_rep_sec is not None else "--"
-        avg_depth_str = f"{float(np.mean(counter.rep_depths)):.1f} deg" if counter.rep_depths else "--"
+        avg_depth_str = f"{float(np.mean(counter.rep_depths)):.1f}°" if counter.rep_depths else "--"
 
-        stat_scale = 0.60 * s
-        stat_thick = max(1, int(round(1.3 * s)))
-        y += bar_h + int(32 * s)
-        cv2.putText(
-            panel,
-            f"Session Time: {mins:02d}:{secs:02d}",
-            (pad, y),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            stat_scale,
-            (190, 205, 225),
-            stat_thick,
-        )
+        stat_h = int(52 * s)
+        if y + stat_h < height:
+            self._draw_card(panel, pad, y, inner_w, stat_h, s=s)
+            cv2.putText(
+                panel,
+                f"Time {mins:02d}:{secs:02d}  |  Last {last_rep_str}  |  Avg Depth {avg_depth_str}",
+                (pad + int(12 * s), y + int(32 * s)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.50 * s,
+                (205, 218, 235),
+                max(1, int(round(1.2 * s))),
+                cv2.LINE_AA,
+            )
+            y += stat_h + int(10 * s)
 
-        y += int(30 * s)
-        cv2.putText(
-            panel,
-            f"Last Rep: {last_rep_str}   Avg Depth: {avg_depth_str}",
-            (pad, y),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            stat_scale,
-            (190, 205, 225),
-            stat_thick,
-        )
-
-        # Coach / Setup Box
         coach_text = counter.feedback if pose_is_set else f"Setup: {setup_msg}"
-        max_chars = max(32, int(bar_w / (10.5 * s)))
-        lines = self._wrap_text(coach_text, max_chars=max_chars)
-        line_step = int(24 * s)
-        box_h = int(16 * s) + (len(lines) * line_step)
-        y += int(24 * s)
-
-        if y + box_h <= height - int(10 * s):
-            cv2.rectangle(panel, (bar_x, y), (bar_x + bar_w, y + box_h), (30, 38, 52), -1)
+        lines = self._wrap_text(coach_text, max_chars=max(34, int(inner_w / (10.5 * s))))
+        coach_h = int(16 * s) + len(lines) * int(22 * s)
+        if y + coach_h <= height - int(8 * s):
+            self._draw_card(panel, pad, y, inner_w, coach_h, fill=(24, 34, 48), border=(0, 190, 240), s=s)
             for idx, line in enumerate(lines):
                 cv2.putText(
                     panel,
                     line,
-                    (bar_x + int(10 * s), y + int(22 * s) + idx * line_step),
+                    (pad + int(12 * s), y + int(22 * s) + idx * int(22 * s)),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.56 * s,
-                    (120, 240, 255),
+                    0.52 * s,
+                    (120, 245, 255),
                     max(1, int(round(1.2 * s))),
+                    cv2.LINE_AA,
                 )
 
         return panel
