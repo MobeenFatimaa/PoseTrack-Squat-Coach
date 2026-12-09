@@ -1,5 +1,3 @@
-# Squat Pose Counter & Live Biomechanics Dashboard
-
 Real-time computer vision squat tracker and biomechanics dashboard powered by **Python**, **OpenCV**, and **MediaPipe Pose**.
 
 ![Squat Pose Counter Preview](assets/squat_demo1.gif)
