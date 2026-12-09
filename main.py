@@ -9,7 +9,7 @@ from pose_setup import PoseCalibrator
 from pose_utils import PoseHelper
 from squat_counter import SquatCounter
 
-DEFAULT_SOURCE = "squat_test1.mp4"
+DEFAULT_SOURCE = "squat_test.mp4"
 DEFAULT_OUTPUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output.mp4")
 WINDOW_NAME = "Squat Counter & Live Analytics"
 
