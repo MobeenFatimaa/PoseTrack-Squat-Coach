@@ -51,6 +51,14 @@ A modular, real-time computer vision fitness application built with **Python, Op
   - MP4V
 
 ---
+## Demo
+
+### Real-Time Squat Tracking & Multi-Joint Analytics
+![Squat Analytics Demo](assets/squat_demo2.gif)
+
+### Additional Session / Form View
+![Squat Session Demo](assets/squat_demo3.gif)
+---
 
 ## Project Structure
 
