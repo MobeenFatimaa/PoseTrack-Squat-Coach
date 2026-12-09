@@ -3,7 +3,7 @@ Real-time computer vision squat tracker and biomechanics dashboard powered by **
 A modular, real-time computer vision fitness application built with **Python, OpenCV, and MediaPipe Pose** to detect body landmarks, validate starting posture, count squat repetitions with smoothed joint-angle tracking, and render a scale-aware analytics dashboard alongside the live or recorded video feed.
 
 ---
-![Squat Pose Counter Preview](assets/squat_demo1.gif)
+![Squat Pose Counter Preview](assets/squat_demo3.gif)
 
 ---
 
@@ -57,7 +57,9 @@ A modular, real-time computer vision fitness application built with **Python, Op
 ![Squat Analytics Demo](assets/squat_demo2.gif)
 
 ### Additional Session / Form View
-![Squat Session Demo](assets/squat_demo3.gif)
+
+![Squat Session Demo](assets/squat_demo1.gif)
+
 ---
 
 ## Project Structure
